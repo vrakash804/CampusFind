@@ -31,6 +31,10 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    function isInstitutionalEmail(email) {
+      return email is string && email.matches('^[a-zA-Z0-9._%+\\-]+@[a-zA-Z0-9.\\-]+\\.(edu|ac\\.[a-z]{2,})$');
+    }
+
     function isBootstrappedAdmin() {
       return isVerifiedUser() && request.auth.token.email == 'vrakash804@gmail.com';
     }
@@ -195,11 +199,20 @@ service cloud.firestore {
         && isValidUserProfile(incoming())
         && isOwner(userId)
         && incoming().uid == userId
+        && incoming().email == request.auth.token.email
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && incoming().trustStatus == 'good'
         && incoming().failedClaimsCount == 0
         && incoming().activeClaimsCount == 0
+        && (
+          (incoming().collegeVerified == false && incoming().collegeEmail == '') ||
+          (
+            incoming().collegeVerified == true &&
+            incoming().collegeEmail == request.auth.token.email &&
+            isInstitutionalEmail(request.auth.token.email)
+          )
+        )
         && (
           incoming().role == 'student' ||
           (isBootstrappedAdmin() && incoming().role == 'admin')
@@ -209,10 +222,12 @@ service cloud.firestore {
         && isVerifiedUser()
         && isValidUserProfile(incoming())
         && incoming().uid == existing().uid
+        && incoming().email == existing().email
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          // Action 1: Owner updates display name or verifies college email (cannot touch role, trust, or claim counters)
+          // Action 1: Owner updates display name or submits a pending institutional email
+          // Owners cannot self-certify collegeVerified=true unless their Google Auth token email itself is that institutional email
           (
             isOwner(userId)
             && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'collegeEmail', 'collegeVerified', 'updatedAt'])
@@ -220,6 +235,15 @@ service cloud.firestore {
             && incoming().trustStatus == existing().trustStatus
             && incoming().failedClaimsCount == existing().failedClaimsCount
             && incoming().activeClaimsCount == existing().activeClaimsCount
+            && (
+              (incoming().collegeEmail == existing().collegeEmail && incoming().collegeVerified == existing().collegeVerified) ||
+              (isInstitutionalEmail(incoming().collegeEmail) && incoming().collegeVerified == false) ||
+              (
+                incoming().collegeEmail == request.auth.token.email &&
+                isInstitutionalEmail(request.auth.token.email) &&
+                incoming().collegeVerified == true
+              )
+            )
           ) ||
           // Action 2: Owner strictly increments activeClaimsCount by +1 when submitting a claim (capped at 3)
           (
@@ -232,16 +256,16 @@ service cloud.firestore {
             && incoming().trustStatus == existing().trustStatus
             && incoming().failedClaimsCount == existing().failedClaimsCount
           ) ||
-          // Action 3: Campus Security updates trust status or claim counters
+          // Action 3: Campus Security updates trust status, verifies college email, or adjusts claim counters
           (
             isSecurityOrAdmin()
-            && incoming().diff(existing()).affectedKeys().hasOnly(['trustStatus', 'failedClaimsCount', 'activeClaimsCount', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['collegeVerified', 'trustStatus', 'failedClaimsCount', 'activeClaimsCount', 'updatedAt'])
             && incoming().role == existing().role
           ) ||
-          // Action 4: Admin updates user role or trust fields
+          // Action 4: Admin updates user role or trust/verification fields
           (
             isAdmin()
-            && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'trustStatus', 'failedClaimsCount', 'activeClaimsCount', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'collegeVerified', 'trustStatus', 'failedClaimsCount', 'activeClaimsCount', 'updatedAt'])
           )
         );
 
@@ -299,10 +323,14 @@ service cloud.firestore {
           ) ||
           (
             existing().status in ['active', 'matched']
+            && existing().reporterUid != request.auth.uid
             && incoming().status == 'pending_claim'
             && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
             && exists(/databases/$(database)/documents/users/$(request.auth.uid))
             && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.trustStatus != 'restricted'
+            && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.activeClaimsCount < 3
+            && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.activeClaimsCount ==
+               get(/databases/$(database)/documents/users/$(request.auth.uid)).data.activeClaimsCount + 1
           )
         );
 
@@ -365,12 +393,29 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && exists(/databases/$(database)/documents/items/$(incoming().itemId))
+        && get(/databases/$(database)/documents/items/$(incoming().itemId)).data.status in ['active', 'matched', 'pending_claim']
         && (
-          !exists(/databases/$(database)/documents/users/$(request.auth.uid)) ||
+          get(/databases/$(database)/documents/items/$(incoming().itemId)).data.reporterUid != request.auth.uid ||
+          isSecurityOrAdmin()
+        )
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.trustStatus != 'restricted'
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.activeClaimsCount < 3
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.activeClaimsCount ==
+           get(/databases/$(database)/documents/users/$(request.auth.uid)).data.activeClaimsCount + 1
+        && (
+          incoming().claimantEmail == request.auth.token.email ||
           (
-            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.trustStatus != 'restricted' &&
-            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.activeClaimsCount < 3
+            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.collegeVerified == true &&
+            incoming().claimantEmail == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.collegeEmail
           )
+        )
+        && (
+          !(
+            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.failedClaimsCount >= 2 ||
+            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.trustStatus == 'flagged'
+          ) ||
+          incoming().riskLevel == 'high'
         );
 
       allow update: if isValidId(claimId)
@@ -400,6 +445,7 @@ service cloud.firestore {
         && isValidAuditLog(incoming())
         && incoming().id == logId
         && incoming().actorUid == request.auth.uid
+        && incoming().actorEmail == request.auth.token.email
         && incoming().timestamp == request.time
         && (
           (

@@ -106,7 +106,7 @@ export async function ensureUserProfile(firebaseUser: FirebaseUser): Promise<Use
       const data = snap.data() as UserProfile;
       return {
         ...data,
-        role: authoritativeRole === 'admin' ? 'admin' : data.role,
+        role: authoritativeRole !== 'student' ? authoritativeRole : data.role,
       };
     }
 
@@ -179,21 +179,25 @@ export async function seedStarterCatalogIfEmpty(adminProfile: UserProfile): Prom
   }
 }
 
-export async function verifyCollegeEmail(
+export async function submitCollegeEmailRequest(
   userProfile: UserProfile,
   collegeEmail: string
-): Promise<void> {
+): Promise<boolean> {
   const normalized = clampText(collegeEmail.toLowerCase(), 160);
   if (!VALIDATION_LIMITS.COLLEGE_EMAIL_PATTERN.test(normalized)) {
     throw new Error('Please enter a valid institutional email ending in .edu or .ac.*');
   }
+
+  // Only auto-verify if the user's authenticated Firebase token email matches this exact institutional address.
+  const matchesVerifiedTokenEmail =
+    userProfile.email.toLowerCase() === normalized;
 
   const userRef = doc(db, 'users', userProfile.uid);
   try {
     const batch = writeBatch(db);
     batch.update(userRef, {
       collegeEmail: normalized,
-      collegeVerified: true,
+      collegeVerified: matchesVerifiedTokenEmail,
       updatedAt: serverTimestamp(),
     });
     const logId = generateSafeId('log');
@@ -204,13 +208,52 @@ export async function verifyCollegeEmail(
       actorEmail: userProfile.email,
       actorRole: userProfile.role,
       targetId: userProfile.uid,
-      summary: `Campus email verified: ${normalized}`,
+      summary: matchesVerifiedTokenEmail
+        ? `Institutional email auto-verified via Google OAuth: ${normalized}`
+        : `Submitted institutional email for Campus Security verification: ${normalized}`,
       severity: 'info',
       timestamp: serverTimestamp(),
     });
     await batch.commit();
+    return matchesVerifiedTokenEmail;
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `users/${userProfile.uid}`);
+  }
+}
+
+export async function approveCollegeEmailVerification(
+  officer: UserProfile,
+  targetUser: UserProfile
+): Promise<void> {
+  if (officer.role !== 'security' && officer.role !== 'admin') {
+    throw new Error('Only Campus Security or Admins can verify institutional emails.');
+  }
+  if (!targetUser.collegeEmail || !VALIDATION_LIMITS.COLLEGE_EMAIL_PATTERN.test(targetUser.collegeEmail)) {
+    throw new Error('User has not submitted a valid .edu or .ac.* campus email.');
+  }
+
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'users', targetUser.uid), {
+    collegeVerified: true,
+    updatedAt: serverTimestamp(),
+  });
+  const logId = generateSafeId('log');
+  batch.set(doc(db, 'audit_logs', logId), {
+    id: logId,
+    action: 'COLLEGE_EMAIL_VERIFIED',
+    actorUid: officer.uid,
+    actorEmail: officer.email,
+    actorRole: officer.role,
+    targetId: targetUser.uid,
+    summary: `Approved campus email verification for ${targetUser.collegeEmail}`,
+    severity: 'info',
+    timestamp: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `users/${targetUser.uid}`);
   }
 }
 
@@ -424,6 +467,14 @@ export async function submitOwnershipClaim(
     throw new Error('Fraud guard: Maximum of 3 active pending claims allowed per account.');
   }
 
+  if (
+    item.reporterUid === userProfile.uid &&
+    userProfile.role !== 'security' &&
+    userProfile.role !== 'admin'
+  ) {
+    throw new Error('You cannot submit an ownership claim on an item you reported.');
+  }
+
   const alreadyClaimed = existingUserClaims.some(
     (c) => c.itemId === item.id && (c.status === 'pending' || c.status === 'approved')
   );
@@ -450,6 +501,10 @@ export async function submitOwnershipClaim(
     riskReason = 'Concise ownership description; manual check advised';
   }
 
+  const verifiedClaimantEmail = userProfile.collegeVerified
+    ? userProfile.collegeEmail
+    : userProfile.email;
+
   const claimId = generateSafeId('claim');
   const batch = writeBatch(db);
 
@@ -460,7 +515,7 @@ export async function submitOwnershipClaim(
     itemType: item.type,
     claimantUid: userProfile.uid,
     claimantName: clampText(userProfile.displayName, 80),
-    claimantEmail: clampText(userProfile.collegeEmail || userProfile.email, 160),
+    claimantEmail: clampText(verifiedClaimantEmail, 160),
     proofAnswer: cleanProof,
     status: 'pending',
     riskLevel,
@@ -594,11 +649,16 @@ export async function verifyOtpAndCollect(
     throw new Error('Invalid 6-digit Collection OTP. Please verify the claimant’s code.');
   }
 
+  const combinedReviewNote = clampText(
+    `${claim.reviewNote ? claim.reviewNote + ' · ' : ''}Handover verified via OTP`,
+    VALIDATION_LIMITS.REVIEW_NOTE_MAX
+  );
+
   const batch = writeBatch(db);
   batch.update(doc(db, 'claims', claim.id), {
     status: 'collected',
     reviewedBy: officer.uid,
-    reviewNote: `${claim.reviewNote ? claim.reviewNote + ' · ' : ''}Handover verified via OTP`,
+    reviewNote: combinedReviewNote,
     updatedAt: serverTimestamp(),
   });
 

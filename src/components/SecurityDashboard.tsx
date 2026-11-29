@@ -19,6 +19,7 @@ import {
   UserRole,
 } from '../types/campus';
 import {
+  approveCollegeEmailVerification,
   assignUserRole,
   fetchPrivateItemSecret,
   reviewClaimDecision,
@@ -147,6 +148,15 @@ export function SecurityDashboard({ userProfile, onNotify }: SecurityDashboardPr
       onNotify('success', `Assigned ${role} role to ${target.email}.`);
     } catch (err) {
       onNotify('error', err instanceof Error ? err.message : 'Could not update role.');
+    }
+  };
+
+  const handleApproveCollegeEmail = async (target: UserProfile) => {
+    try {
+      await approveCollegeEmailVerification(userProfile, target);
+      onNotify('success', `Verified institutional email ${target.collegeEmail}.`);
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Could not verify campus email.');
     }
   };
 
@@ -515,20 +525,31 @@ export function SecurityDashboard({ userProfile, onNotify }: SecurityDashboardPr
                       </span>
                     </td>
                     <td className="px-4 py-3 text-right">
-                      {u.uid !== userProfile.uid && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handleTrustChange(
-                              u,
-                              u.trustStatus === 'restricted' ? 'good' : 'restricted'
-                            )
-                          }
-                          className="rounded-md border border-[#B4B6B7]/70 px-2.5 py-1 text-xs font-semibold text-[#292D32] hover:border-[#292D32]"
-                        >
-                          {u.trustStatus === 'restricted' ? 'Restore Access' : 'Restrict Claims'}
-                        </button>
-                      )}
+                      <div className="inline-flex items-center justify-end gap-2">
+                        {u.collegeEmail && !u.collegeVerified && (
+                          <button
+                            type="button"
+                            onClick={() => handleApproveCollegeEmail(u)}
+                            className="rounded-md bg-[#168E6A] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#0F6B4F]"
+                          >
+                            Verify .edu
+                          </button>
+                        )}
+                        {u.uid !== userProfile.uid && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleTrustChange(
+                                u,
+                                u.trustStatus === 'restricted' ? 'good' : 'restricted'
+                              )
+                            }
+                            className="rounded-md border border-[#B4B6B7]/70 px-2.5 py-1 text-xs font-semibold text-[#292D32] hover:border-[#292D32]"
+                          >
+                            {u.trustStatus === 'restricted' ? 'Restore Access' : 'Restrict Claims'}
+                          </button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))}

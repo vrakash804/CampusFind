@@ -1,0 +1,10 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    // CampusFind currently uses verified static studio assets and does not accept
+    // untrusted client uploads into Cloud Storage. Deny all bucket access by default.
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}
