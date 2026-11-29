@@ -1,0 +1,206 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Verified campus user profile with role and fraud-risk trust metadata.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "email": { "type": "string", "maxLength": 160 },
+        "collegeEmail": { "type": "string", "maxLength": 160 },
+        "collegeVerified": { "type": "boolean" },
+        "role": { "type": "string", "enum": ["student", "security", "admin"] },
+        "trustStatus": { "type": "string", "enum": ["good", "flagged", "restricted"] },
+        "failedClaimsCount": { "type": "number" },
+        "activeClaimsCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "email",
+        "collegeEmail",
+        "collegeVerified",
+        "role",
+        "trustStatus",
+        "failedClaimsCount",
+        "activeClaimsCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StaffRole": {
+      "title": "StaffRole",
+      "description": "Trusted role assignment document managed exclusively by Campus Admins.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 160 },
+        "role": { "type": "string", "enum": ["security", "admin"] },
+        "assignedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "role", "assignedBy", "createdAt"]
+    },
+    "CampusItem": {
+      "title": "CampusItem",
+      "description": "Public campus lost or found item listing without PII or private ownership secrets.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 3, "maxLength": 100 },
+        "type": { "type": "string", "enum": ["lost", "found"] },
+        "category": {
+          "type": "string",
+          "enum": ["Electronics", "Bags & Backpacks", "Keys & ID Cards", "Drinkware & Accessories", "Books & Notes", "Other"]
+        },
+        "location": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "building": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "dateOccurred": { "type": "string", "maxLength": 40 },
+        "description": { "type": "string", "minLength": 5, "maxLength": 500 },
+        "verificationPrompt": { "type": "string", "maxLength": 160 },
+        "imageUrl": { "type": "string", "maxLength": 300 },
+        "status": {
+          "type": "string",
+          "enum": ["active", "matched", "pending_claim", "verified", "collected", "closed"]
+        },
+        "visibility": { "type": "string", "enum": ["campus"] },
+        "reporterUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reporterAlias": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "title",
+        "type",
+        "category",
+        "location",
+        "building",
+        "dateOccurred",
+        "description",
+        "verificationPrompt",
+        "imageUrl",
+        "status",
+        "visibility",
+        "reporterUid",
+        "reporterAlias",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PrivateItemSecret": {
+      "title": "PrivateItemSecret",
+      "description": "Strictly isolated private ownership verification details readable only by item reporter, Campus Security, and Admins.",
+      "type": "object",
+      "properties": {
+        "itemId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reporterUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "secretMark": { "type": "string", "minLength": 2, "maxLength": 300 },
+        "serialNumber": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["itemId", "reporterUid", "secretMark", "serialNumber", "createdAt"]
+    },
+    "OwnershipClaim": {
+      "title": "OwnershipClaim",
+      "description": "Private ownership claim submission, fraud scoring, and OTP collection state.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "itemId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "itemTitle": { "type": "string", "maxLength": 100 },
+        "itemType": { "type": "string", "enum": ["lost", "found"] },
+        "claimantUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "claimantName": { "type": "string", "maxLength": 80 },
+        "claimantEmail": { "type": "string", "maxLength": 160 },
+        "proofAnswer": { "type": "string", "minLength": 4, "maxLength": 500 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected", "flagged", "collected"] },
+        "riskLevel": { "type": "string", "enum": ["low", "medium", "high"] },
+        "riskReason": { "type": "string", "maxLength": 200 },
+        "collectionOtp": { "type": "string", "maxLength": 12 },
+        "reviewedBy": { "type": "string", "maxLength": 128 },
+        "reviewNote": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "itemId",
+        "itemTitle",
+        "itemType",
+        "claimantUid",
+        "claimantName",
+        "claimantEmail",
+        "proofAnswer",
+        "status",
+        "riskLevel",
+        "riskReason",
+        "collectionOtp",
+        "reviewedBy",
+        "reviewNote",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Append-only security and custody audit log.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "action": {
+          "type": "string",
+          "enum": [
+            "AUTH_VERIFIED",
+            "COLLEGE_EMAIL_VERIFIED",
+            "ITEM_REPORTED",
+            "CLAIM_SUBMITTED",
+            "CLAIM_APPROVED",
+            "CLAIM_REJECTED",
+            "FRAUD_FLAGGED",
+            "OTP_COLLECTED",
+            "ROLE_UPDATED",
+            "USER_RESTRICTED"
+          ]
+        },
+        "actorUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorEmail": { "type": "string", "maxLength": 160 },
+        "actorRole": { "type": "string", "enum": ["student", "security", "admin"] },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "summary": { "type": "string", "minLength": 3, "maxLength": 240 },
+        "severity": { "type": "string", "enum": ["info", "warning", "critical"] },
+        "timestamp": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "action", "actorUid", "actorEmail", "actorRole", "targetId", "summary", "severity", "timestamp"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user account profiles with PII and fraud-risk trust status."
+    },
+    "/staff_roles/{userId}": {
+      "schema": { "$ref": "#/entities/StaffRole" },
+      "description": "Authoritative Admin and Campus Security role assignments."
+    },
+    "/items/{itemId}": {
+      "schema": { "$ref": "#/entities/CampusItem" },
+      "description": "Public campus lost and found item catalog (strictly free of PII and private secrets)."
+    },
+    "/items/{itemId}/private_secrets/{secretId}": {
+      "schema": { "$ref": "#/entities/PrivateItemSecret" },
+      "description": "Isolated subcollection holding hidden ownership verification marks and serials."
+    },
+    "/claims/{claimId}": {
+      "schema": { "$ref": "#/entities/OwnershipClaim" },
+      "description": "Ownership verification claims and collection OTPs."
+    },
+    "/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable audit log entries for security and custody actions."
+    }
+  }
+}

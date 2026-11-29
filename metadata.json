@@ -1,0 +1,6 @@
+{
+  "name": "CampusFind",
+  "description": "Secure campus lost and found platform with verified college email authentication, private ownership verification, smart item matching, fraud detection, and OTP-secured collection.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

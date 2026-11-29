@@ -1,0 +1,429 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: Default deny all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'vrakash804@gmail.com';
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        isBootstrappedAdmin() ||
+        (
+          exists(/databases/$(database)/documents/staff_roles/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/staff_roles/$(request.auth.uid)).data.role == 'admin'
+        )
+      );
+    }
+
+    function isSecurityOrAdmin() {
+      return isVerifiedUser() && (
+        isBootstrappedAdmin() ||
+        (
+          exists(/databases/$(database)/documents/staff_roles/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/staff_roles/$(request.auth.uid)).data.role in ['security', 'admin']
+        )
+      );
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserProfile(data) {
+      return data.keys().hasAll([
+        'uid', 'displayName', 'email', 'collegeEmail', 'collegeVerified',
+        'role', 'trustStatus', 'failedClaimsCount', 'activeClaimsCount',
+        'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'uid', 'displayName', 'email', 'collegeEmail', 'collegeVerified',
+        'role', 'trustStatus', 'failedClaimsCount', 'activeClaimsCount',
+        'createdAt', 'updatedAt'
+      ])
+      && isValidId(data.uid)
+      && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+      && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+      && data.collegeEmail is string && data.collegeEmail.size() <= 160
+      && data.collegeVerified is bool
+      && data.role in ['student', 'security', 'admin']
+      && data.trustStatus in ['good', 'flagged', 'restricted']
+      && data.failedClaimsCount is int && data.failedClaimsCount >= 0 && data.failedClaimsCount <= 1000
+      && data.activeClaimsCount is int && data.activeClaimsCount >= 0 && data.activeClaimsCount <= 100
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidStaffRole(data) {
+      return data.keys().hasAll(['uid', 'email', 'role', 'assignedBy', 'createdAt'])
+      && data.keys().hasOnly(['uid', 'email', 'role', 'assignedBy', 'createdAt'])
+      && isValidId(data.uid)
+      && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+      && data.role in ['security', 'admin']
+      && data.assignedBy is string && data.assignedBy.size() >= 1 && data.assignedBy.size() <= 128
+      && data.createdAt is timestamp;
+    }
+
+    function isValidItem(data) {
+      return data.keys().hasAll([
+        'id', 'title', 'type', 'category', 'location', 'building',
+        'dateOccurred', 'description', 'verificationPrompt', 'imageUrl',
+        'status', 'visibility', 'reporterUid', 'reporterAlias', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'title', 'type', 'category', 'location', 'building',
+        'dateOccurred', 'description', 'verificationPrompt', 'imageUrl',
+        'status', 'visibility', 'reporterUid', 'reporterAlias', 'createdAt', 'updatedAt'
+      ])
+      && isValidId(data.id)
+      && data.title is string && data.title.size() >= 3 && data.title.size() <= 100
+      && data.type in ['lost', 'found']
+      && data.category in [
+        'Electronics', 'Bags & Backpacks', 'Keys & ID Cards',
+        'Drinkware & Accessories', 'Books & Notes', 'Other'
+      ]
+      && data.location is string && data.location.size() >= 2 && data.location.size() <= 100
+      && data.building is string && data.building.size() >= 2 && data.building.size() <= 80
+      && data.dateOccurred is string && data.dateOccurred.size() >= 4 && data.dateOccurred.size() <= 40
+      && data.description is string && data.description.size() >= 5 && data.description.size() <= 500
+      && data.verificationPrompt is string && data.verificationPrompt.size() <= 160
+      && data.imageUrl is string && data.imageUrl.size() <= 300
+      && data.status in ['active', 'matched', 'pending_claim', 'verified', 'collected', 'closed']
+      && data.visibility == 'campus'
+      && isValidId(data.reporterUid)
+      && data.reporterAlias is string && data.reporterAlias.size() >= 2 && data.reporterAlias.size() <= 60
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidPrivateSecret(data) {
+      return data.keys().hasAll(['itemId', 'reporterUid', 'secretMark', 'serialNumber', 'createdAt'])
+      && data.keys().hasOnly(['itemId', 'reporterUid', 'secretMark', 'serialNumber', 'createdAt'])
+      && isValidId(data.itemId)
+      && isValidId(data.reporterUid)
+      && data.secretMark is string && data.secretMark.size() >= 2 && data.secretMark.size() <= 300
+      && data.serialNumber is string && data.serialNumber.size() <= 80
+      && data.createdAt is timestamp;
+    }
+
+    function isValidClaim(data) {
+      return data.keys().hasAll([
+        'id', 'itemId', 'itemTitle', 'itemType', 'claimantUid', 'claimantName',
+        'claimantEmail', 'proofAnswer', 'status', 'riskLevel', 'riskReason',
+        'collectionOtp', 'reviewedBy', 'reviewNote', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'itemId', 'itemTitle', 'itemType', 'claimantUid', 'claimantName',
+        'claimantEmail', 'proofAnswer', 'status', 'riskLevel', 'riskReason',
+        'collectionOtp', 'reviewedBy', 'reviewNote', 'createdAt', 'updatedAt'
+      ])
+      && isValidId(data.id)
+      && isValidId(data.itemId)
+      && data.itemTitle is string && data.itemTitle.size() >= 2 && data.itemTitle.size() <= 100
+      && data.itemType in ['lost', 'found']
+      && isValidId(data.claimantUid)
+      && data.claimantName is string && data.claimantName.size() >= 1 && data.claimantName.size() <= 80
+      && data.claimantEmail is string && data.claimantEmail.size() >= 3 && data.claimantEmail.size() <= 160
+      && data.proofAnswer is string && data.proofAnswer.size() >= 4 && data.proofAnswer.size() <= 500
+      && data.status in ['pending', 'approved', 'rejected', 'flagged', 'collected']
+      && data.riskLevel in ['low', 'medium', 'high']
+      && data.riskReason is string && data.riskReason.size() <= 200
+      && data.collectionOtp is string && data.collectionOtp.size() <= 12
+      && data.reviewedBy is string && data.reviewedBy.size() <= 128
+      && data.reviewNote is string && data.reviewNote.size() <= 300
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll([
+        'id', 'action', 'actorUid', 'actorEmail', 'actorRole',
+        'targetId', 'summary', 'severity', 'timestamp'
+      ])
+      && data.keys().hasOnly([
+        'id', 'action', 'actorUid', 'actorEmail', 'actorRole',
+        'targetId', 'summary', 'severity', 'timestamp'
+      ])
+      && isValidId(data.id)
+      && data.action in [
+        'AUTH_VERIFIED', 'COLLEGE_EMAIL_VERIFIED', 'ITEM_REPORTED',
+        'CLAIM_SUBMITTED', 'CLAIM_APPROVED', 'CLAIM_REJECTED',
+        'FRAUD_FLAGGED', 'OTP_COLLECTED', 'ROLE_UPDATED', 'USER_RESTRICTED'
+      ]
+      && isValidId(data.actorUid)
+      && data.actorEmail is string && data.actorEmail.size() >= 3 && data.actorEmail.size() <= 160
+      && data.actorRole in ['student', 'security', 'admin']
+      && data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128
+      && data.summary is string && data.summary.size() >= 3 && data.summary.size() <= 240
+      && data.severity in ['info', 'warning', 'critical']
+      && data.timestamp is timestamp;
+    }
+
+    // --- Collection Rules ---
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isVerifiedUser() && (isOwner(userId) || isSecurityOrAdmin());
+      allow list: if isVerifiedUser() && isSecurityOrAdmin();
+
+      allow create: if isValidId(userId)
+        && isVerifiedUser()
+        && isValidUserProfile(incoming())
+        && isOwner(userId)
+        && incoming().uid == userId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().trustStatus == 'good'
+        && incoming().failedClaimsCount == 0
+        && incoming().activeClaimsCount == 0
+        && (
+          incoming().role == 'student' ||
+          (isBootstrappedAdmin() && incoming().role == 'admin')
+        );
+
+      allow update: if isValidId(userId)
+        && isVerifiedUser()
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Owner updates display name or verifies college email (cannot touch role, trust, or claim counters)
+          (
+            isOwner(userId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'collegeEmail', 'collegeVerified', 'updatedAt'])
+            && incoming().role == existing().role
+            && incoming().trustStatus == existing().trustStatus
+            && incoming().failedClaimsCount == existing().failedClaimsCount
+            && incoming().activeClaimsCount == existing().activeClaimsCount
+          ) ||
+          // Action 2: Owner strictly increments activeClaimsCount by +1 when submitting a claim (capped at 3)
+          (
+            isOwner(userId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['activeClaimsCount', 'updatedAt'])
+            && existing().trustStatus != 'restricted'
+            && existing().activeClaimsCount < 3
+            && incoming().activeClaimsCount == existing().activeClaimsCount + 1
+            && incoming().role == existing().role
+            && incoming().trustStatus == existing().trustStatus
+            && incoming().failedClaimsCount == existing().failedClaimsCount
+          ) ||
+          // Action 3: Campus Security updates trust status or claim counters
+          (
+            isSecurityOrAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['trustStatus', 'failedClaimsCount', 'activeClaimsCount', 'updatedAt'])
+            && incoming().role == existing().role
+          ) ||
+          // Action 4: Admin updates user role or trust fields
+          (
+            isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'trustStatus', 'failedClaimsCount', 'activeClaimsCount', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    match /staff_roles/{userId} {
+      allow get: if isValidId(userId) && isVerifiedUser() && (isOwner(userId) || isAdmin());
+      allow list: if isVerifiedUser() && isAdmin();
+
+      allow create: if isValidId(userId)
+        && isAdmin()
+        && isValidStaffRole(incoming())
+        && incoming().uid == userId
+        && incoming().createdAt == request.time;
+
+      allow update: if isValidId(userId)
+        && isAdmin()
+        && isValidStaffRole(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'assignedBy']);
+
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    match /items/{itemId} {
+      // Public campus catalog: strictly free of PII and private secrets
+      allow get: if isValidId(itemId) && existing().visibility == 'campus';
+      allow list: if existing().visibility == 'campus';
+
+      allow create: if isValidId(itemId)
+        && isVerifiedUser()
+        && isValidItem(incoming())
+        && incoming().id == itemId
+        && incoming().reporterUid == request.auth.uid
+        && incoming().status == 'active'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(itemId)
+        && isVerifiedUser()
+        && isValidItem(incoming())
+        && incoming().id == existing().id
+        && incoming().reporterUid == existing().reporterUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isSecurityOrAdmin() ||
+          (
+            existing().reporterUid == request.auth.uid
+            && existing().status in ['active', 'matched']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'location', 'building', 'description', 'verificationPrompt', 'status', 'updatedAt'])
+            && incoming().status in ['active', 'matched', 'closed']
+          ) ||
+          (
+            existing().status in ['active', 'matched']
+            && incoming().status == 'pending_claim'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+            && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+            && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.trustStatus != 'restricted'
+          )
+        );
+
+      allow delete: if isValidId(itemId) && isAdmin();
+
+      match /private_secrets/{secretId} {
+        allow get: if isValidId(itemId)
+          && isValidId(secretId)
+          && isVerifiedUser()
+          && (
+            isSecurityOrAdmin() ||
+            get(/databases/$(database)/documents/items/$(itemId)).data.reporterUid == request.auth.uid
+          );
+
+        allow list: if false;
+
+        allow create: if isValidId(itemId)
+          && secretId == 'verification'
+          && isVerifiedUser()
+          && isValidPrivateSecret(incoming())
+          && incoming().itemId == itemId
+          && incoming().reporterUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && getAfter(/databases/$(database)/documents/items/$(itemId)).data.reporterUid == request.auth.uid;
+
+        allow update: if isValidId(itemId)
+          && secretId == 'verification'
+          && isVerifiedUser()
+          && isValidPrivateSecret(incoming())
+          && incoming().itemId == existing().itemId
+          && incoming().reporterUid == existing().reporterUid
+          && incoming().createdAt == existing().createdAt
+          && (
+            isSecurityOrAdmin() ||
+            existing().reporterUid == request.auth.uid
+          )
+          && incoming().diff(existing()).affectedKeys().hasOnly(['secretMark', 'serialNumber']);
+
+        allow delete: if isValidId(itemId) && isValidId(secretId) && isAdmin();
+      }
+    }
+
+    match /claims/{claimId} {
+      allow get: if isValidId(claimId)
+        && isVerifiedUser()
+        && (existing().claimantUid == request.auth.uid || isSecurityOrAdmin());
+
+      allow list: if isVerifiedUser()
+        && (existing().claimantUid == request.auth.uid || isSecurityOrAdmin());
+
+      allow create: if isValidId(claimId)
+        && isVerifiedUser()
+        && isValidClaim(incoming())
+        && incoming().id == claimId
+        && incoming().claimantUid == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().collectionOtp == ''
+        && incoming().reviewedBy == ''
+        && incoming().reviewNote == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/items/$(incoming().itemId))
+        && (
+          !exists(/databases/$(database)/documents/users/$(request.auth.uid)) ||
+          (
+            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.trustStatus != 'restricted' &&
+            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.activeClaimsCount < 3
+          )
+        );
+
+      allow update: if isValidId(claimId)
+        && isVerifiedUser()
+        && isValidClaim(incoming())
+        && incoming().id == existing().id
+        && incoming().itemId == existing().itemId
+        && incoming().claimantUid == existing().claimantUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (existing().status != 'collected' || isAdmin())
+        && isSecurityOrAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'riskLevel', 'riskReason', 'collectionOtp',
+          'reviewedBy', 'reviewNote', 'updatedAt'
+        ]);
+
+      allow delete: if isValidId(claimId) && isAdmin();
+    }
+
+    match /audit_logs/{logId} {
+      allow get: if isValidId(logId) && isVerifiedUser() && isSecurityOrAdmin();
+      allow list: if isVerifiedUser() && isSecurityOrAdmin();
+
+      allow create: if isValidId(logId)
+        && isVerifiedUser()
+        && isValidAuditLog(incoming())
+        && incoming().id == logId
+        && incoming().actorUid == request.auth.uid
+        && incoming().timestamp == request.time
+        && (
+          (
+            incoming().actorRole == 'student' &&
+            incoming().action in ['AUTH_VERIFIED', 'COLLEGE_EMAIL_VERIFIED', 'ITEM_REPORTED', 'CLAIM_SUBMITTED']
+          ) ||
+          (
+            isSecurityOrAdmin() &&
+            incoming().actorRole in ['security', 'admin'] &&
+            incoming().action in [
+              'AUTH_VERIFIED', 'COLLEGE_EMAIL_VERIFIED', 'ITEM_REPORTED',
+              'CLAIM_SUBMITTED', 'CLAIM_APPROVED', 'CLAIM_REJECTED',
+              'FRAUD_FLAGGED', 'OTP_COLLECTED', 'USER_RESTRICTED'
+            ]
+          ) ||
+          (
+            isAdmin() &&
+            incoming().actorRole == 'admin' &&
+            incoming().action == 'ROLE_UPDATED'
+          )
+        );
+
+      allow update: if false;
+      allow delete: if false;
+    }
+  }
+}
